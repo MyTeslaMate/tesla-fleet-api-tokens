@@ -1,127 +1,109 @@
+# Select region
+Write-Host "`n========================================" -ForegroundColor Cyan
+Write-Host "Tesla Fleet API - Token Generator" -ForegroundColor Cyan
+Write-Host "========================================`n" -ForegroundColor Cyan
+
+Write-Host "Please select your region:" -ForegroundColor Yellow
+Write-Host "1 - North America / Asia-Pacific (excluding China)"
+Write-Host "2 - Europe / Middle East / Africa"
+Write-Host "3 - China"
+
+$region = Read-Host -Prompt "Enter your choice (1, 2, or 3)"
+
+switch ($region) {
+    "1" {
+        $fleetApiUrl = "https://fleet-api.prd.na.vn.cloud.tesla.com"
+        $authUrl = "https://fleet-auth.prd.vn.cloud.tesla.com"
+        $regionName = "North America / Asia-Pacific"
+    }
+    "2" {
+        $fleetApiUrl = "https://fleet-api.prd.eu.vn.cloud.tesla.com"
+        $authUrl = "https://fleet-auth.prd.vn.cloud.tesla.com"
+        $regionName = "Europe / Middle East / Africa"
+    }
+    "3" {
+        $fleetApiUrl = "https://fleet-api.prd.cn.vn.cloud.tesla.cn"
+        $authUrl = "https://auth.tesla.cn"
+        $regionName = "China"
+    }
+    default {
+        Write-Host "Invalid choice. Please run the script again." -ForegroundColor Red
+        exit 1
+    }
+}
+
+Write-Host "`nSelected region: $regionName" -ForegroundColor Green
+
 param (
     [Parameter(Mandatory=$true)]
     [string]$ApiDomain
 )
 
-# Validate domain
-if ([string]::IsNullOrWhiteSpace($ApiDomain)) {
-    Write-Host "Error: ApiDomain parameter must be provided."
+$clientId = Read-Host -Prompt "Please paste the client_id"
+$clientSecret = Read-Host -Prompt "Please paste the client_secret"
+
+Write-Host "`n1 - Fetching Partner Token ($regionName)..." -ForegroundColor Cyan
+
+$tokenParams = @{
+    Uri         = "$authUrl/oauth2/v3/token"
+    Method      = "Post"
+    ContentType = "application/x-www-form-urlencoded"
+    Body        = @{
+        grant_type    = "client_credentials"
+        client_id     = $clientId
+        client_secret = $clientSecret
+        scope         = "openid vehicle_device_data vehicle_location vehicle_cmds vehicle_charging_cmds energy_device_data energy_cmds"
+        audience      = $fleetApiUrl
+    }
+}
+
+$tokenResp = Invoke-RestMethod @tokenParams
+$ACCESS_TOKEN = $tokenResp.access_token
+
+Write-Host "2 - Registering Partner Account ($regionName)..." -ForegroundColor Cyan
+
+$regBody = @{ domain = "app-$ApiDomain.myteslamate.com" } | ConvertTo-Json
+$regParams = @{
+    Uri         = "$fleetApiUrl/api/1/partner_accounts"
+    Method      = "Post"
+    Headers     = @{ Authorization = "Bearer $ACCESS_TOKEN" }
+    ContentType = "application/json"
+    Body        = $regBody
+}
+
+try {
+    $regResp = Invoke-RestMethod @regParams
+    Write-Host "Success: Application registered!" -ForegroundColor Green
+} catch {
+    Write-Host "Error during registration: $_" -ForegroundColor Red
     exit 1
 }
 
-# Get Tesla app credentials
-$clientId = Read-Host -Prompt "Please paste the client_id of your Tesla application"
-$clientSecret = Read-Host -Prompt "Please paste the client_secret of your Tesla application"
+Write-Host "`n3 - Please open this link in your browser and log in:" -ForegroundColor Yellow
+$authorizationUrl = "$authUrl/oauth2/v3/authorize?client_id=$clientId&redirect_uri=https%3A%2F%2Fapp.myteslamate.com%2Fauth%2Ftesla%2Fuser%2Fcallback&scope=openid+offline_access+user_data+vehicle_device_data+vehicle_location+vehicle_cmds+vehicle_charging_cmds+energy_device_data+energy_cmds&response_type=code&prompt=login&state=$clientId"
+Write-Host $authorizationUrl
 
-Write-Host "1 - Creating new Tesla partner token..."
+$code = Read-Host -Prompt "`nPlease paste the code from the website"
 
-# First token request for partner registration
-$arguments = @(
-    "--request", "POST",
-    "-s",
-    "--header", "Content-Type: application/x-www-form-urlencoded",
-    "--data-urlencode", "grant_type=client_credentials",
-    "--data-urlencode", "client_id=$clientId",
-    "--data-urlencode", "client_secret=$clientSecret",
-    "--data-urlencode", "scope=openid vehicle_device_data vehicle_location vehicle_cmds vehicle_charging_cmds energy_device_data energy_cmds",
-    "--data-urlencode", "audience=https://fleet-api.prd.na.vn.cloud.tesla.com",
-    "https://fleet-auth.prd.vn.cloud.tesla.com/oauth2/v3/token"
-)
+Write-Host "`n4 - Generating final tokens..." -ForegroundColor Cyan
 
-$output = & "curl.exe" @arguments 2>&1
-if (-not $output) {
-    Write-Host "Error: empty response. Please ensure curl.exe is available."
-    exit 1
+$finalParams = @{
+    Uri         = "$authUrl/oauth2/v3/token"
+    Method      = "Post"
+    ContentType = "application/x-www-form-urlencoded"
+    Body        = @{
+        grant_type    = "authorization_code"
+        client_id     = $clientId
+        client_secret = $clientSecret
+        code          = $code
+        redirect_uri  = "https://app.myteslamate.com/auth/tesla/user/callback"
+    }
 }
 
-$json = $output | ConvertFrom-Json
-if (-not $json.access_token) {
-    Write-Host "Error getting access token. Details:"
-    Write-Host "$output"
-    exit 1
-}
+$finalResp = Invoke-RestMethod @finalParams
 
-$ACCESS_TOKEN = $json.access_token
-
-# Prepare the body with proper JSON escaping
-$bodyData = @{
-    domain = "app-$ApiDomain.myteslamate.com"
-}
-$bodyJson = $bodyData | ConvertTo-Json -Compress
-
-# Register in NA region
-Write-Host "2 - Registering application in NA region..."
-$arguments = @(
-    "--request", "POST",
-    "-s",
-    "--header", "Content-Type: application/json",
-    "--header", "Authorization: Bearer $ACCESS_TOKEN",
-    "--data", "`"$($bodyJson.Replace('"','\"'))`"",
-    "https://fleet-api.prd.na.vn.cloud.tesla.com/api/1/partner_accounts"
-)
-
-$output = & "curl.exe" @arguments 2>&1
-Write-Host "Response: $output"
-
-$json = $output | ConvertFrom-Json
-if ($json.error) {
-    Write-Host "Error registering in NA region. Details:"
-    Write-Host "$output"
-    exit 1
-}
-
-# Register in EU region
-Write-Host "2 - Registering application in EU region..."
-$arguments = @(
-    "--request", "POST",
-    "-s",
-    "--header", "Content-Type: application/json",
-    "--header", "Authorization: Bearer $ACCESS_TOKEN",
-    "--data", "`"$($bodyJson.Replace('"','\"'))`"",
-    "https://fleet-api.prd.eu.vn.cloud.tesla.com/api/1/partner_accounts"
-)
-
-$output = & "curl.exe" @arguments 2>&1
-Write-Host "Response: $output"
-
-$json = $output | ConvertFrom-Json
-if ($json.error) {
-    Write-Host "Error registering in EU region. Details:"
-    Write-Host "$output"
-    exit 1
-}
-
-# Generate auth URL
-Write-Host "`n3 - Please open this URL in your browser to authorize:"
-Write-Host "https://fleet-auth.prd.vn.cloud.tesla.com/oauth2/v3/authorize?client_id=$clientId&redirect_uri=https%3A%2F%2Fapp.myteslamate.com%2Fauth%2Ftesla%2Fuser%2Fcallback&scope=openid+offline_access+user_data+vehicle_device_data+vehicle_location+vehicle_cmds+vehicle_charging_cmds+energy_device_data+energy_cmds&response_type=code&prompt=login&state=$clientId"
-Write-Host ""
-
-$code = Read-Host -Prompt "Please paste the authorization code from the URL"
-
-# Final token exchange
-$arguments = @(
-    "--request", "POST",
-    "-s",
-    "--header", "Content-Type: application/x-www-form-urlencoded",
-    "--data-urlencode", "grant_type=authorization_code",
-    "--data-urlencode", "client_id=$clientId",
-    "--data-urlencode", "client_secret=$clientSecret",
-    "--data-urlencode", "code=$code",
-    "--data-urlencode", "redirect_uri=https://app.myteslamate.com/auth/tesla/user/callback",
-    "https://fleet-auth.prd.vn.cloud.tesla.com/oauth2/v3/token"
-)
-
-$output = & "curl.exe" @arguments 2>&1
-Write-Host "`n--------------------------------------------"
-Write-Host "4 - Your Tesla API tokens:"
+Write-Host "`n--------------------------------------------" -ForegroundColor Green
+Write-Host "YOUR TOKENS:"
+Write-Host "Access: $($finalResp.access_token)"
+Write-Host "Refresh: $($finalResp.refresh_token)"
 Write-Host "--------------------------------------------"
-
-$json = $output | ConvertFrom-Json
-if ($null -eq $json -or $json.error) {
-    Write-Host "Error generating final tokens:"
-    Write-Host "$output"
-    exit 1
-}
-
-Write-Host "Access token: $($json.access_token)"
-Write-Host "Refresh token: $($json.refresh_token)"
