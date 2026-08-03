@@ -22,7 +22,7 @@ response=$(curl --request POST -s \
     --data-urlencode "client_id=$clientId" \
     --data-urlencode "client_secret=$clientSecret" \
     --data-urlencode "scope=openid vehicle_device_data vehicle_location vehicle_cmds vehicle_charging_cmds energy_device_data energy_cmds" \
-    --data-urlencode "audience=https://fleet-api.prd.na.vn.cloud.tesla.com" \
+    --data-urlencode "audience=" \
     "https://fleet-auth.prd.vn.cloud.tesla.com/oauth2/v3/token")
 
 token=$(echo "$response" | sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p')
